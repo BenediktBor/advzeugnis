@@ -51,6 +51,8 @@ jobs:
 
     env:
       CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+      NUXT_PUBLIC_CONVEX_URL: ${{ vars.NUXT_PUBLIC_CONVEX_URL }}
+      NUXT_APP_BASE_URL: /
 
     steps:
       - name: Checkout
