@@ -19,7 +19,6 @@ export function useSchool() {
 			inviteUrl: string
 			emailSent: boolean
 			emailId?: string
-			emailError?: string
 		}
 	}
 

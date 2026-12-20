@@ -11,10 +11,13 @@
 import type * as ResendOTP from "../ResendOTP.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
+import type * as emailRateLimit from "../emailRateLimit.js";
 import type * as http from "../http.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_config from "../lib/config.js";
+import type * as lib_emailRateLimit from "../lib/emailRateLimit.js";
 import type * as lib_emails from "../lib/emails.js";
+import type * as lib_passwordHashing from "../lib/passwordHashing.js";
 import type * as lib_templateMigration from "../lib/templateMigration.js";
 import type * as lib_templateValidation from "../lib/templateValidation.js";
 import type * as lib_templateVisibility from "../lib/templateVisibility.js";
@@ -33,10 +36,13 @@ declare const fullApi: ApiFromModules<{
   ResendOTP: typeof ResendOTP;
   auth: typeof auth;
   billing: typeof billing;
+  emailRateLimit: typeof emailRateLimit;
   http: typeof http;
   "lib/auth": typeof lib_auth;
   "lib/config": typeof lib_config;
+  "lib/emailRateLimit": typeof lib_emailRateLimit;
   "lib/emails": typeof lib_emails;
+  "lib/passwordHashing": typeof lib_passwordHashing;
   "lib/templateMigration": typeof lib_templateMigration;
   "lib/templateValidation": typeof lib_templateValidation;
   "lib/templateVisibility": typeof lib_templateVisibility;

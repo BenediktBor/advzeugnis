@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { idbLoad, createDebouncedPersist } from '~/utils/idbStorage'
-import { StudentSchema } from '~/schemas/student'
+import { StudentSchema, type AzStudentsExportPayload } from '~/schemas/student'
 import { randomId } from '~/utils/randomId'
 import type { Student, ReportSelection } from '~/types/student'
 
@@ -125,6 +125,19 @@ export const useStudentsStore = defineStore('students', () => {
 		return computed(() => students.value.find((s) => s.id === id))
 	}
 
+	function exportAllStudents(): AzStudentsExportPayload {
+		return {
+			schemaVersion: 1,
+			exportedAt: Date.now(),
+			students: students.value.map((student) => ({ ...student })),
+		}
+	}
+
+	function replaceAllStudents(next: Student[]) {
+		students.value = next.map((student) => ({ ...student }))
+		persist()
+	}
+
 	return {
 		students,
 		isLoaded,
@@ -134,5 +147,7 @@ export const useStudentsStore = defineStore('students', () => {
 		updateStudent,
 		deleteStudent,
 		getStudent,
+		exportAllStudents,
+		replaceAllStudents,
 	}
 })

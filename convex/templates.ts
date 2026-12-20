@@ -1,6 +1,7 @@
 import { ConvexError, v } from 'convex/values'
 import { getAuthUserId } from '@convex-dev/auth/server'
-import { mutation, query } from './_generated/server'
+import type { Id } from './_generated/dataModel'
+import { mutation, query, type MutationCtx } from './_generated/server'
 import { getActiveMembershipForUser, requireTemplateManagerOrAdmin, requireUser } from './lib/auth'
 import { templateDataValidator } from './schema'
 import {
@@ -10,9 +11,10 @@ import {
 } from './lib/templateValidation'
 import { migrateLegacyTemplateData } from './lib/templateMigration'
 import {
+	buildTemplateSubjectSummaries,
 	canSeeHiddenTemplates,
 	filterTemplateSetForRole,
-	summarizeVisibleSubjects,
+	summarizeFromSubjectSummaries,
 	type TemplateSetData,
 } from './lib/templateVisibility'
 
@@ -22,6 +24,56 @@ async function getCurrentMembership(ctx: Parameters<typeof requireUser>[0]) {
 	return await getActiveMembershipForUser(ctx, userId)
 }
 
+async function upsertTemplateSummary(
+	ctx: Pick<MutationCtx, 'db'>,
+	args: {
+		schoolId: Id<'schools'>
+		templateId: string
+		label: string
+		data: TemplateSetData
+		sortOrder: number
+		updatedBy: Id<'users'>
+		updatedAt: number
+	},
+) {
+	const subjects = buildTemplateSubjectSummaries(args.data)
+	const existing = await ctx.db
+		.query('templateSetSummaries')
+		.withIndex('by_school_template', (q) =>
+			q.eq('schoolId', args.schoolId).eq('templateId', args.templateId),
+		)
+		.unique()
+
+	const payload = {
+		schoolId: args.schoolId,
+		templateId: args.templateId,
+		label: args.label,
+		hidden: Boolean(args.data.hidden),
+		sortOrder: args.sortOrder,
+		updatedBy: args.updatedBy,
+		updatedAt: args.updatedAt,
+		subjects,
+	}
+
+	if (existing) {
+		await ctx.db.patch(existing._id, payload)
+		return
+	}
+	await ctx.db.insert('templateSetSummaries', payload)
+}
+
+async function deleteTemplateSummary(
+	ctx: Pick<MutationCtx, 'db'>,
+	schoolId: Id<'schools'>,
+	templateId: string,
+) {
+	const existing = await ctx.db
+		.query('templateSetSummaries')
+		.withIndex('by_school_template', (q) => q.eq('schoolId', schoolId).eq('templateId', templateId))
+		.unique()
+	if (existing) await ctx.db.delete(existing._id)
+}
+
 export const listSummary = query({
 	args: {},
 	handler: async (ctx) => {
@@ -29,23 +81,26 @@ export const listSummary = query({
 		if (!membership) return []
 
 		const rows = await ctx.db
-			.query('templateSets')
+			.query('templateSetSummaries')
 			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
 			.collect()
 
 		const role = membership.role
 		return rows
 			.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'de', { sensitivity: 'base' }))
-			.filter((row) => canSeeHiddenTemplates(role) || !row.data.hidden)
-			.map((row) => ({
-				id: row.templateId,
-				label: row.label,
-				sortOrder: row.sortOrder,
-				updatedAt: row.updatedAt,
-				updatedBy: row.updatedBy,
-				...(canSeeHiddenTemplates(role) ? { hidden: Boolean(row.data.hidden) } : {}),
-				...summarizeVisibleSubjects(row.data as TemplateSetData, role),
-			}))
+			.flatMap((row) => {
+				const summary = summarizeFromSubjectSummaries(row.subjects, role, row.hidden)
+				if (!summary) return []
+				return [{
+					id: row.templateId,
+					label: row.label,
+					sortOrder: row.sortOrder,
+					updatedAt: row.updatedAt,
+					updatedBy: row.updatedBy,
+					...(canSeeHiddenTemplates(role) ? { hidden: row.hidden } : {}),
+					...summary,
+				}]
+			})
 	},
 })
 
@@ -70,36 +125,6 @@ export const get = query({
 			updatedAt: row.updatedAt,
 			updatedBy: row.updatedBy,
 		}
-	},
-})
-
-export const list = query({
-	args: {},
-	handler: async (ctx) => {
-		const membership = await getCurrentMembership(ctx)
-		if (!membership) return []
-
-		const rows = await ctx.db
-			.query('templateSets')
-			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
-			.collect()
-
-		const role = membership.role
-		return rows
-			.sort((a, b) => a.sortOrder - b.sortOrder || a.label.localeCompare(b.label, 'de', { sensitivity: 'base' }))
-			.map((row) => {
-				const filteredData = filterTemplateSetForRole(row.data as TemplateSetData, role)
-				if (!filteredData) return null
-				return {
-					id: row.templateId,
-					label: row.label,
-					data: filteredData,
-					sortOrder: row.sortOrder,
-					updatedAt: row.updatedAt,
-					updatedBy: row.updatedBy,
-				}
-			})
-			.filter((row): row is NonNullable<typeof row> => row !== null)
 	},
 })
 
@@ -135,36 +160,51 @@ export const upsert = mutation({
 			.unique()
 
 		const now = Date.now()
+		const sortOrder = existing
+			? (args.sortOrder ?? existing.sortOrder)
+			: (args.sortOrder ?? (
+				await ctx.db
+					.query('templateSets')
+					.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
+					.collect()
+			).length)
+
 		if (existing) {
 			assertNoTemplateConflict(existing, args.expectedUpdatedAt, args.force)
 			await ctx.db.patch(existing._id, {
 				label: args.label,
 				data: args.data,
-				sortOrder: args.sortOrder ?? existing.sortOrder,
+				sortOrder,
 				updatedBy: userId,
 				updatedAt: now,
 			})
-			return {
+		} else {
+			const current = await ctx.db
+				.query('templateSets')
+				.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
+				.collect()
+			validateTemplateSetLimit(current.length + 1)
+			await ctx.db.insert('templateSets', {
+				schoolId: membership.schoolId,
 				templateId: args.templateId,
-				updatedAt: now,
+				label: args.label,
+				data: args.data,
+				sortOrder,
 				updatedBy: userId,
-			}
+				updatedAt: now,
+			})
 		}
 
-		const current = await ctx.db
-			.query('templateSets')
-			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
-			.collect()
-		validateTemplateSetLimit(current.length + 1)
-		await ctx.db.insert('templateSets', {
+		await upsertTemplateSummary(ctx, {
 			schoolId: membership.schoolId,
 			templateId: args.templateId,
 			label: args.label,
-			data: args.data,
-			sortOrder: args.sortOrder ?? current.length,
+			data: args.data as TemplateSetData,
+			sortOrder,
 			updatedBy: userId,
 			updatedAt: now,
 		})
+
 		return {
 			templateId: args.templateId,
 			updatedAt: now,
@@ -223,6 +263,15 @@ export const upsertMany = mutation({
 					updatedAt: now,
 				})
 			}
+			await upsertTemplateSummary(ctx, {
+				schoolId: membership.schoolId,
+				templateId: set.templateId,
+				label: set.label,
+				data: set.data as TemplateSetData,
+				sortOrder: set.sortOrder,
+				updatedBy: userId,
+				updatedAt: now,
+			})
 		}
 		return args.sets.length
 	},
@@ -248,24 +297,68 @@ export const repairLegacyData = mutation({
 			}
 			usedTemplateIds.add(data.id)
 			validateTemplateInput({ templateId: data.id, label: data.label, data })
-			if (
+
+			const dataChanged = !(
 				row.templateId === data.id &&
 				row.label === data.label &&
 				JSON.stringify(row.data) === JSON.stringify(data)
-			) {
-				continue
+			)
+
+			if (dataChanged) {
+				await ctx.db.patch(row._id, {
+					templateId: data.id,
+					label: data.label,
+					data,
+					updatedBy: userId,
+					updatedAt: now,
+				})
+				if (row.templateId !== data.id) {
+					await deleteTemplateSummary(ctx, membership.schoolId, row.templateId)
+				}
+				repaired += 1
 			}
 
-			await ctx.db.patch(row._id, {
+			await upsertTemplateSummary(ctx, {
+				schoolId: membership.schoolId,
 				templateId: data.id,
 				label: data.label,
-				data,
-				updatedBy: userId,
-				updatedAt: now,
+				data: data as TemplateSetData,
+				sortOrder: row.sortOrder,
+				updatedBy: dataChanged ? userId : row.updatedBy,
+				updatedAt: dataChanged ? now : row.updatedAt,
 			})
-			repaired += 1
 		}
 		return repaired
+	},
+})
+
+/** Backfill lightweight summaries without rewriting template payloads. */
+export const ensureSummaries = mutation({
+	args: {},
+	handler: async (ctx) => {
+		const { userId } = await requireUser(ctx)
+		const membership = await getActiveMembershipForUser(ctx, userId)
+		if (!membership) return 0
+
+		const rows = await ctx.db
+			.query('templateSets')
+			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
+			.collect()
+
+		let written = 0
+		for (const row of rows) {
+			await upsertTemplateSummary(ctx, {
+				schoolId: membership.schoolId,
+				templateId: row.templateId,
+				label: row.label,
+				data: row.data as TemplateSetData,
+				sortOrder: row.sortOrder,
+				updatedBy: row.updatedBy,
+				updatedAt: row.updatedAt,
+			})
+			written += 1
+		}
+		return written
 	},
 })
 
@@ -280,6 +373,7 @@ export const remove = mutation({
 			.unique()
 		if (!existing) throw new ConvexError('Template set not found')
 		await ctx.db.delete(existing._id)
+		await deleteTemplateSummary(ctx, membership.schoolId, args.templateId)
 	},
 })
 
@@ -298,10 +392,18 @@ export const reorder = mutation({
 			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
 			.collect()
 		const byTemplateId = new Map(rows.map((row) => [row.templateId, row]))
+		const summaryRows = await ctx.db
+			.query('templateSetSummaries')
+			.withIndex('by_school', (q) => q.eq('schoolId', membership.schoolId))
+			.collect()
+		const summaryByTemplateId = new Map(summaryRows.map((row) => [row.templateId, row]))
+
 		for (const [index, templateId] of args.orderedIds.entries()) {
 			const row = byTemplateId.get(templateId)
 			if (!row) throw new ConvexError('Template set not found')
 			await ctx.db.patch(row._id, { sortOrder: index })
+			const summary = summaryByTemplateId.get(templateId)
+			if (summary) await ctx.db.patch(summary._id, { sortOrder: index })
 		}
 	},
 })

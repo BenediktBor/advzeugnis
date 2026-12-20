@@ -126,14 +126,17 @@ async function handleInviteMember() {
 			: {
 					type: 'warning',
 					title: 'Einladung wurde erstellt, aber die E-Mail konnte nicht versendet werden.',
-					description: invite.emailError,
+					description: 'Du kannst den Einladungslink unten kopieren und manuell teilen.',
 					inviteUrl: invite.inviteUrl,
 				}
 		newInvite.value = { email: '', role: 'teacher' }
 		showAddForm.value = false
 	} catch (err) {
 		console.error('[school] invite failed:', err)
-		error.value = 'Einladung konnte nicht erstellt oder per E-Mail verschickt werden.'
+		const message = err instanceof Error ? err.message : String(err)
+		error.value = message.includes('Too many emails')
+			? 'Zu viele E-Mails in kurzer Zeit. Bitte warte einige Minuten und versuche es erneut.'
+			: 'Einladung konnte nicht erstellt oder per E-Mail verschickt werden.'
 	} finally {
 		isInviting.value = false
 	}

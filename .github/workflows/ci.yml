@@ -16,8 +16,8 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-          NUXT_PUBLIC_CONVEX_URL: ${{ vars.NUXT_PUBLIC_CONVEX_URL }}
-          NUXT_APP_BASE_URL: /
+      NUXT_PUBLIC_CONVEX_URL: ${{ vars.NUXT_PUBLIC_CONVEX_URL }}
+      NUXT_APP_BASE_URL: /
 
     steps:
       - name: Checkout
@@ -42,10 +42,41 @@ jobs:
         run: npm run typecheck
 
       - name: Generate static site
-        run: npm run generate  
+        run: npm run generate
+
+  deploy-convex:
+    needs: quality
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    env:
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Require Convex deploy key
+        run: |
+          if [ -z "$CONVEX_DEPLOY_KEY" ]; then
+            echo "Missing repository secret CONVEX_DEPLOY_KEY (Convex Dashboard → Production → Deploy Key)."
+            exit 1
+          fi
+
+      - name: Deploy Convex backend
+        run: npx convex deploy
 
   deploy:
-    needs: quality
+    needs: [quality, deploy-convex]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
@@ -63,8 +94,8 @@ jobs:
       cancel-in-progress: false
 
     env:
-          NUXT_PUBLIC_CONVEX_URL: ${{ vars.NUXT_PUBLIC_CONVEX_URL }}
-          NUXT_APP_BASE_URL: /
+      NUXT_PUBLIC_CONVEX_URL: ${{ vars.NUXT_PUBLIC_CONVEX_URL }}
+      NUXT_APP_BASE_URL: /
 
     steps:
       - name: Checkout
@@ -78,6 +109,13 @@ jobs:
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
+
+      - name: Require public Convex URL
+        run: |
+          if [ -z "$NUXT_PUBLIC_CONVEX_URL" ]; then
+            echo "Missing repository variable NUXT_PUBLIC_CONVEX_URL."
+            exit 1
+          fi
 
       - name: Install dependencies
         run: npm ci

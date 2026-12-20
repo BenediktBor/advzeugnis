@@ -147,6 +147,9 @@ export function formatAuthError(err: unknown, fallback: string): string {
 	if (lower.includes('invalid code')) {
 		return 'Bestaetigungscode ist ungueltig oder abgelaufen.'
 	}
+	if (lower.includes('too many emails')) {
+		return 'Zu viele E-Mails in kurzer Zeit. Bitte warte einige Minuten und versuche es erneut.'
+	}
 	if (lower.includes('email is required')) {
 		return 'Bitte gib deine E-Mail-Adresse ein.'
 	}

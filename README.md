@@ -80,7 +80,8 @@ The repository is configured to deploy the static Nuxt build through GitHub Acti
 In GitHub, set **Settings > Pages > Build and deployment > Source** to **GitHub Actions**.
 
 The workflow runs linting, tests, and type checks first. On pushes to `main` or `master`,
-it then generates `.output/public` and deploys it to GitHub Pages.
+it deploys the Convex backend (requires repository secret `CONVEX_DEPLOY_KEY`), then generates
+`.output/public` with repository variable `NUXT_PUBLIC_CONVEX_URL` and deploys to GitHub Pages.
 
 For local testing with the same base path as project Pages, run:
 

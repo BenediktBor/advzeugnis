@@ -49,9 +49,20 @@ const reportTextOptions = computed(() => ({
 	excludeHiddenSubjects: !canEditTemplates.value,
 }))
 
-const { getSet } = useTemplates(
-	computed(() => effectiveTemplateSetId.value ?? '')
+watch(
+	effectiveTemplateSetId,
+	(templateSetId) => {
+		if (!templateSetId) return
+		void loadSetData(templateSetId)
+	},
+	{ immediate: true },
 )
+
+function getSet() {
+	const templateSetId = effectiveTemplateSetId.value
+	if (!templateSetId) return null
+	return getSetData(templateSetId)
+}
 const loadError = computed(() => studentsLoadError.value)
 const templatesRemoteLoadErrorDescription = computed(() =>
 	templatesRemoteLoadError.value instanceof Error

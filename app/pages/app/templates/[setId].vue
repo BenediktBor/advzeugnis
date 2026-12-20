@@ -4,11 +4,10 @@ import { useLoadedMissingRedirect } from '~/composables/useLoadedMissingRedirect
 const route = useRoute()
 const setId = computed(() => (route.params.setId as string) ?? '')
 
-const { orderedIds, isLoaded, storageLoadError, remoteLoadError } = useTemplateSets()
-const { getSet } = useTemplates(setId)
+const { orderedIds, getSetData, isLoaded, storageLoadError, remoteLoadError } = useTemplateSets()
 
 const existsTemplateSet = computed(() => orderedIds.value.includes(setId.value))
-const templateSet = computed(() => getSet())
+const templateSet = computed(() => getSetData(setId.value))
 
 useAppSeo({
 	title: computed(() => templateSet.value?.label ?? 'Vorlagen'),

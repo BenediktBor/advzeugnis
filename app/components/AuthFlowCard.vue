@@ -252,7 +252,7 @@ async function submitEmailVerification() {
 	clearStaleSessionBeforeAuth()
 	isSubmitting.value = true
 	try {
-		const result = await verifyEmail(pendingVerificationEmail.value, form.code.trim())
+		const result = await verifyEmail(pendingVerificationEmail.value, form.code.trim().toUpperCase())
 		if (result.isSignedIn) await redirectAfterAuthenticatedSession()
 	} catch (err) {
 		console.error('[auth] email verification failed:', err)
@@ -291,7 +291,7 @@ async function submitPasswordReset() {
 			return
 		}
 		if (!form.code.trim() || !form.newPassword) return
-		const result = await resetPassword(pendingResetEmail.value, form.code.trim(), form.newPassword)
+		const result = await resetPassword(pendingResetEmail.value, form.code.trim().toUpperCase(), form.newPassword)
 		if (result.isSignedIn) {
 			await redirectAfterAuthenticatedSession()
 			return
@@ -484,7 +484,7 @@ async function submitPasswordReset() {
 			</div>
 
 			<p class="text-xs text-muted">
-				Schülerdaten bleiben weiterhin nur lokal in diesem Browser gespeichert.
+				Schülerdaten bleiben nur lokal in diesem Browser gespeichert. Sichere sie unter Schüler per Export.
 			</p>
 		</div>
 		</UCard>

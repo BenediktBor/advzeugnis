@@ -39,7 +39,7 @@ const isProduction = env.NODE_ENV === 'production'
 
 export default defineNuxtConfig({
 	compatibilityDate: '2025-07-15',
-	devtools: { enabled: true },
+	devtools: { enabled: !isProduction },
 	ssr: false,
 	app: {
 		baseURL: env?.NUXT_APP_BASE_URL || '/',
@@ -53,6 +53,21 @@ export default defineNuxtConfig({
 					name: 'description',
 					content:
 						'Schüler verwalten, Satzvorlagen bearbeiten und Zeugnisse effizient erstellen — solo oder im Schulteam.',
+				},
+				{
+					'http-equiv': 'Content-Security-Policy',
+					content: [
+						"default-src 'self'",
+						"base-uri 'self'",
+						"object-src 'none'",
+						"frame-ancestors 'none'",
+						"form-action 'self'",
+						"img-src 'self' data: https:",
+						"font-src 'self' data:",
+						"style-src 'self' 'unsafe-inline'",
+						"script-src 'self' 'unsafe-inline'",
+						`connect-src 'self' ${convexUrl} ${convexUrl.replace(/^https:/, 'wss:')} https://*.convex.cloud wss://*.convex.cloud`,
+					].join('; '),
 				},
 			],
 			link: [

@@ -11,14 +11,22 @@ import {
 	requireOwner,
 	requireUser,
 } from './lib/auth'
-import { api } from './_generated/api'
+import { api, internal } from './_generated/api'
 import { sendResendEmail } from './ResendOTP'
 import { buildAppUrl } from './lib/config'
+import {
+	INVITE_EMAIL_SEND_LIMIT,
+	INVITE_EMAIL_SEND_WINDOW_MS,
+	SCHOOL_INVITE_SEND_LIMIT,
+	SCHOOL_INVITE_SEND_WINDOW_MS,
+	inviteEmailRateLimitKey,
+	schoolInviteRateLimitKey,
+} from './lib/emailRateLimit'
 import { buildSchoolInviteEmail } from './lib/emails'
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 14
 const DEFAULT_SEAT_LIMIT = 1
-const MAX_SEAT_LIMIT = 500
+const MAX_SEAT_LIMIT = 100
 const SCHOOL_CREATION_PASSWORD_ENV = 'SCHOOL_CREATION_PASSWORD'
 
 function normalizeEmail(email: string) {
@@ -254,6 +262,7 @@ export const inviteUser = mutation({
 		return {
 			inviteId,
 			token,
+			schoolId: membership.schoolId,
 			schoolName: school.name,
 			role: args.role,
 			inviterName,
@@ -272,7 +281,6 @@ export const inviteUserWithEmail = action({
 		inviteUrl: string
 		emailSent: boolean
 		emailId?: string
-		emailError?: string
 	}> => {
 		const invite = await ctx.runMutation(api.schools.inviteUser, {
 			email: args.email,
@@ -280,6 +288,7 @@ export const inviteUserWithEmail = action({
 		}) as {
 			inviteId: Id<'invites'>
 			token: string
+			schoolId: Id<'schools'>
 			schoolName: string
 			role: 'admin' | 'templateManager' | 'teacher'
 			inviterName: string
@@ -291,20 +300,32 @@ export const inviteUserWithEmail = action({
 			role: invite.role,
 			inviteUrl,
 		})
+		const recipient = normalizeEmail(args.email)
 
 		try {
+			await ctx.runMutation(internal.emailRateLimit.consumeSendSlot, {
+				key: inviteEmailRateLimitKey(invite.schoolId, recipient),
+				limit: INVITE_EMAIL_SEND_LIMIT,
+				windowMs: INVITE_EMAIL_SEND_WINDOW_MS,
+			})
+			await ctx.runMutation(internal.emailRateLimit.consumeSendSlot, {
+				key: schoolInviteRateLimitKey(invite.schoolId),
+				limit: SCHOOL_INVITE_SEND_LIMIT,
+				windowMs: SCHOOL_INVITE_SEND_WINDOW_MS,
+			})
 			const email = await sendResendEmail({
-				to: normalizeEmail(args.email),
+				to: recipient,
 				subject: inviteEmail.subject,
 				text: inviteEmail.text,
 				html: inviteEmail.html,
 			})
-			console.info(`[school] invite email sent to ${normalizeEmail(args.email)} (${email.id ?? 'unknown id'})`)
+			console.info(`[school] invite email sent to ${recipient} (${email.id ?? 'unknown id'})`)
 			return { ...invite, inviteUrl, emailSent: true, emailId: email.id }
 		} catch (err) {
+			if (err instanceof ConvexError) throw err
 			const emailError = err instanceof Error ? err.message : String(err)
-			console.error(`[school] invite email failed for ${normalizeEmail(args.email)}:`, emailError)
-			return { ...invite, inviteUrl, emailSent: false, emailError }
+			console.error(`[school] invite email failed for ${recipient}:`, emailError)
+			return { ...invite, inviteUrl, emailSent: false }
 		}
 
 	},

@@ -27,3 +27,11 @@ export const StudentSchema = z.object({
 })
 
 export const StudentsArraySchema = z.array(StudentSchema)
+
+export const AzStudentsExportPayloadSchema = z.object({
+	schemaVersion: z.literal(1),
+	exportedAt: z.number().finite(),
+	students: StudentsArraySchema,
+})
+
+export type AzStudentsExportPayload = z.infer<typeof AzStudentsExportPayloadSchema>

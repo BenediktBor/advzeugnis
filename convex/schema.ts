@@ -146,6 +146,23 @@ export default defineSchema({
 		updatedAt: v.number(),
 	}).index('by_school', ['schoolId'])
 		.index('by_school_template', ['schoolId', 'templateId']),
+	templateSetSummaries: defineTable({
+		schoolId: v.id('schools'),
+		templateId: v.string(),
+		label: v.string(),
+		hidden: v.boolean(),
+		sortOrder: v.number(),
+		updatedBy: v.id('users'),
+		updatedAt: v.number(),
+		subjects: v.array(v.object({
+			label: v.string(),
+			hidden: v.boolean(),
+			categoryCount: v.number(),
+			gradeCount: v.number(),
+			variantCount: v.number(),
+		})),
+	}).index('by_school', ['schoolId'])
+		.index('by_school_template', ['schoolId', 'templateId']),
 	templateEditorPresence: defineTable({
 		schoolId: v.id('schools'),
 		templateId: v.string(),
@@ -153,4 +170,9 @@ export default defineSchema({
 		lastSeenAt: v.number(),
 	}).index('by_school_template', ['schoolId', 'templateId'])
 		.index('by_school_template_user', ['schoolId', 'templateId', 'userId']),
+	emailSendRateLimits: defineTable({
+		key: v.string(),
+		windowStartedAt: v.number(),
+		count: v.number(),
+	}).index('by_key', ['key']),
 })

@@ -81,12 +81,14 @@ type TemplateSyncQueue = {
 }
 
 const TEMPLATE_SYNC_DEBOUNCE_MS = 800
-const TEMPLATE_PRESENCE_HEARTBEAT_MS = 20_000
+const TEMPLATE_PRESENCE_HEARTBEAT_MS = 45_000
 const LOCAL_TEMPLATE_MIGRATION_STATUS_ID = '__local_template_migration__'
 const templateSyncQueues = new Map<string, TemplateSyncQueue>()
 const templateSyncStatus = reactive<Record<string, { isPending: boolean, error: string | null }>>({})
 const templateRevisionState = reactive<Record<string, TemplateRevisionState>>({})
 const localTemplateMigrationBySchoolId = new Map<string, Promise<void> | 'done'>()
+const summaryBackfillBySchoolId = new Map<string, Promise<void> | 'done'>()
+const remoteRepairAttemptedBySchoolId = new Set<string>()
 
 function getTemplateRevisionState(templateId: string): TemplateRevisionState {
 	if (!templateRevisionState[templateId]) {
@@ -276,6 +278,9 @@ async function migrateLocalTemplatesToConvex(
 
 function repairLegacyRemoteTemplates(client: ReturnType<typeof useConvexClient> | null, schoolId: string | undefined) {
 	if (!client || !schoolId) return
+	if (remoteRepairAttemptedBySchoolId.has(schoolId)) return
+	remoteRepairAttemptedBySchoolId.add(schoolId)
+
 	const statusKey = `__remote_template_repair_${schoolId}`
 	if (templateSyncStatus[statusKey]?.isPending) return
 
@@ -284,8 +289,35 @@ function repairLegacyRemoteTemplates(client: ReturnType<typeof useConvexClient> 
 		.then(() => setTemplateSyncStatus(statusKey, { isPending: false, error: null }))
 		.catch((err) => {
 			console.error('[templates] remote template repair failed:', err)
+			remoteRepairAttemptedBySchoolId.delete(schoolId)
 			setTemplateSyncStatus(statusKey, { isPending: false, error: getErrorMessage(err) })
 		})
+}
+
+function ensureRemoteTemplateSummaries(
+	client: ReturnType<typeof useConvexClient>,
+	schoolId: string,
+) {
+	const existing = summaryBackfillBySchoolId.get(schoolId)
+	if (existing === 'done') return Promise.resolve()
+	if (existing) return existing
+
+	if (typeof client.mutation !== 'function') {
+		summaryBackfillBySchoolId.set(schoolId, 'done')
+		return Promise.resolve()
+	}
+
+	const backfill = client.mutation(api.templates.ensureSummaries, {})
+		.then(() => {
+			summaryBackfillBySchoolId.set(schoolId, 'done')
+		})
+		.catch((err) => {
+			console.error('[templates] summary backfill failed:', err)
+			summaryBackfillBySchoolId.delete(schoolId)
+		})
+
+	summaryBackfillBySchoolId.set(schoolId, backfill)
+	return backfill
 }
 
 function parseRemoteTemplateRow(
@@ -474,9 +506,15 @@ export function useTemplateSets() {
 		const schoolId = currentUserStore.currentUser.schoolId
 		if (!schoolId) {
 			if (store.orderedIds.length > 0 && remoteSets.length === 0) return
-		} else if (remoteSets.length === 0 && store.orderedIds.length > 0 && client) {
-			void migrateLocalTemplatesToConvex(client, store, schoolId)
-			return
+		} else if (remoteSets.length === 0 && client) {
+			if (summaryBackfillBySchoolId.get(schoolId) !== 'done') {
+				void ensureRemoteTemplateSummaries(client, schoolId)
+				return
+			}
+			if (store.orderedIds.length > 0) {
+				void migrateLocalTemplatesToConvex(client, store, schoolId)
+				return
+			}
 		}
 
 		remoteSummaries.value = remoteSets as RemoteTemplateSummary[]
@@ -629,7 +667,20 @@ export function useTemplateSets() {
 	}
 }
 
-export function useTemplates(setIdRef: MaybeRefOrGetter<string>) {
+export type UseTemplatesOptions = {
+	/** Live-subscribe to templates.get and apply remote revisions. Default true. */
+	live?: boolean
+	/** Publish/list editor presence heartbeats. Default true. */
+	presence?: boolean
+}
+
+export function useTemplates(
+	setIdRef: MaybeRefOrGetter<string>,
+	options: UseTemplatesOptions = {},
+) {
+	const enableLive = options.live !== false
+	const enablePresence = options.presence !== false
+
 	const store = useTemplatesStore()
 	store.load()
 	const convexSetupError = ref<Error | null>(null)
@@ -641,35 +692,53 @@ export function useTemplates(setIdRef: MaybeRefOrGetter<string>) {
 
 	const setId = computed(() => toValue(setIdRef))
 	const schoolId = computed(() => currentUserStore.currentUser.schoolId)
+	const canManageTemplates = computed(() => {
+		const role = currentUserStore.currentUser.role
+		return role === 'owner' || role === 'admin' || role === 'templateManager'
+	})
 
 	const setRef = computed<TemplateSet | null>(() => store.getSetData(setId.value))
 
-	const templateQuery = useOptionalConvexQuery(
-		() => useConvexQuery(
-			api.templates.get,
-			{ templateId: setId.value },
-			{ server: false },
-		),
-		(err) => {
-			convexSetupError.value = err
-		},
-	)
+	const templateQuery = enableLive
+		? useOptionalConvexQuery(
+			() => useConvexQuery(
+				api.templates.get,
+				{ templateId: setId.value },
+				{ server: false },
+			),
+			(err) => {
+				convexSetupError.value = err
+			},
+		)
+		: {
+				data: ref<RemoteTemplateRow | undefined>(undefined),
+				error: ref<Error | null>(null),
+				isPending: ref(false),
+			}
 
-	const presenceQuery = useOptionalConvexQuery(
-		() => useConvexQuery(
-			api.templatePresence.listActive,
-			{ templateId: setId.value },
-			{ server: false },
-		),
-		(err) => {
-			convexSetupError.value = err
-		},
-	)
+	const presenceQuery = enablePresence
+		? useOptionalConvexQuery(
+			() => useConvexQuery(
+				api.templatePresence.listActive,
+				{ templateId: setId.value },
+				{ server: false },
+			),
+			(err) => {
+				convexSetupError.value = err
+			},
+		)
+		: {
+				data: ref<unknown[] | undefined>(undefined),
+				error: ref<Error | null>(null),
+				isPending: ref(false),
+			}
 
 	watch(
 		setId,
 		(nextSetId) => {
 			if (!nextSetId) return
+			// Live subscription covers initial load when enabled; one-shot only otherwise.
+			if (enableLive) return
 			void loadRemoteTemplateSet(client, store, nextSetId, schoolId.value)
 		},
 		{ immediate: true },
@@ -678,10 +747,17 @@ export function useTemplates(setIdRef: MaybeRefOrGetter<string>) {
 	watch(
 		() => templateQuery.data.value,
 		(remoteRow) => {
-			if (!remoteRow || !setId.value || !schoolId.value) return
+			if (!enableLive || !remoteRow || !setId.value || !schoolId.value) return
 			const row = remoteRow as RemoteTemplateRow
 			const revision = getTemplateRevisionState(setId.value)
-			if (revision.syncedUpdatedAt === null) return
+
+			if (revision.syncedUpdatedAt === null) {
+				const data = parseRemoteTemplateRow(row, client, schoolId.value)
+				if (!data) return
+				applyRemoteTemplateRow(store, row, data)
+				setRemoteConflict(setId.value, null)
+				return
+			}
 
 			const action = shouldApplyRemoteRevision(
 				revision.syncedUpdatedAt,
@@ -708,17 +784,26 @@ export function useTemplates(setIdRef: MaybeRefOrGetter<string>) {
 	let presenceHeartbeatTimer: ReturnType<typeof setInterval> | null = null
 
 	function sendPresenceHeartbeat() {
-		if (!client || !setId.value || !schoolId.value) return
+		if (!enablePresence || !client || !setId.value || !schoolId.value) return
+		if (!canManageTemplates.value) return
+		if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
 		void client.mutation(api.templatePresence.heartbeat, { templateId: setId.value })
 	}
 
 	onMounted(() => {
+		if (!enablePresence) return
 		sendPresenceHeartbeat()
 		presenceHeartbeatTimer = setInterval(sendPresenceHeartbeat, TEMPLATE_PRESENCE_HEARTBEAT_MS)
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', sendPresenceHeartbeat)
+		}
 	})
 
 	onUnmounted(() => {
 		if (presenceHeartbeatTimer) clearInterval(presenceHeartbeatTimer)
+		if (typeof document !== 'undefined') {
+			document.removeEventListener('visibilitychange', sendPresenceHeartbeat)
+		}
 	})
 
 	function getSet(): TemplateSet | null {

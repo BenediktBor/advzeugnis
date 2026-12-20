@@ -83,3 +83,62 @@ export function summarizeVisibleSubjects(
 		variantCount,
 	}
 }
+
+export type TemplateSubjectSummary = {
+	label: string
+	hidden: boolean
+	categoryCount: number
+	gradeCount: number
+	variantCount: number
+}
+
+export function buildTemplateSubjectSummaries(
+	data: TemplateSetData,
+): TemplateSubjectSummary[] {
+	return data.subjects.map((subject) => {
+		const categoryCount = subject.categories.length
+		const gradeCount = subject.categories.reduce(
+			(total, category) => total + category.grades.length,
+			0,
+		)
+		const variantCount = subject.categories.reduce(
+			(total, category) =>
+				total +
+				category.grades.reduce(
+					(gradeTotal, grade) => gradeTotal + grade.variants.length,
+					0,
+				),
+			0,
+		)
+		return {
+			label: subject.label,
+			hidden: Boolean(subject.hidden),
+			categoryCount,
+			gradeCount,
+			variantCount,
+		}
+	})
+}
+
+export function summarizeFromSubjectSummaries(
+	subjects: TemplateSubjectSummary[],
+	role: SchoolRole,
+	setHidden: boolean,
+) {
+	if (!canSeeHiddenTemplates(role) && setHidden) {
+		return null
+	}
+	const visible = canSeeHiddenTemplates(role)
+		? subjects
+		: subjects.filter((subject) => !subject.hidden)
+	const subjectLabels = visible.map((subject) => subject.label)
+	return {
+		subjects: subjectLabels,
+		subjectPreview: subjectLabels.slice(0, 4),
+		remainingSubjectCount: Math.max(0, subjectLabels.length - 4),
+		subjectCount: subjectLabels.length,
+		categoryCount: visible.reduce((total, subject) => total + subject.categoryCount, 0),
+		gradeCount: visible.reduce((total, subject) => total + subject.gradeCount, 0),
+		variantCount: visible.reduce((total, subject) => total + subject.variantCount, 0),
+	}
+}

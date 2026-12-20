@@ -21,6 +21,13 @@ const {
 	remoteLoadError: templatesRemoteLoadError,
 } = useTemplateSets()
 const { hasSchool, canEditTemplates } = useCurrentUser()
+const {
+	importDialog: studentsImportDialog,
+	importFileInput: studentsImportFileInput,
+	onExportStudents,
+	onClickImportStudents,
+	onImportStudentsFileChange,
+} = useStudentsImportExport()
 const createStudentModalOpen = ref(false)
 
 const searchQuery = ref('')
@@ -137,6 +144,23 @@ const templatesRemoteLoadErrorDescription = computed(() =>
 				<template #right>
 					<div class="flex flex-wrap items-center gap-2">
 						<UButton
+							v-if="hasSchool"
+							label="Importieren"
+							icon="i-lucide-upload"
+							color="neutral"
+							variant="outline"
+							@click="onClickImportStudents"
+						/>
+						<UButton
+							v-if="hasSchool"
+							label="Exportieren"
+							icon="i-lucide-download"
+							color="neutral"
+							variant="outline"
+							:disabled="!students.length"
+							@click="onExportStudents"
+						/>
+						<UButton
 							v-if="hasSchool && hasAnyTemplateSets"
 							label="Schüler anlegen"
 							icon="i-lucide-plus"
@@ -217,6 +241,14 @@ const templatesRemoteLoadErrorDescription = computed(() =>
 		</template>
 		<template #body>
 			<div class="flex flex-col gap-4">
+				<UAlert
+					v-if="hasSchool && isLoaded && !loadError"
+					color="warning"
+					variant="soft"
+					icon="i-lucide-hard-drive"
+					title="Schülerdaten bleiben nur auf diesem Gerät"
+					description="Schülerstammdaten und Zeugnisauswahlen werden lokal im Browser gespeichert (IndexedDB), nicht in der Cloud. Exportiere regelmäßig eine Sicherung, bevor du den Browser-Speicher löschst oder ein anderes Gerät nutzt."
+				/>
 				<div
 					v-if="!isLoaded"
 				>
@@ -417,4 +449,29 @@ const templatesRemoteLoadErrorDescription = computed(() =>
 		</template>
 	</UDashboardPanel>
 	<StudentCreateModal v-model:open="createStudentModalOpen" />
+	<Teleport to="body">
+		<input
+			ref="studentsImportFileInput"
+			type="file"
+			class="sr-only"
+			accept=".azstudents,application/json"
+			@change="onImportStudentsFileChange"
+		/>
+	</Teleport>
+	<UModal
+		v-model:open="studentsImportDialog.open.value"
+		:title="studentsImportDialog.title.value"
+		:description="studentsImportDialog.description.value"
+		:ui="{ footer: 'justify-end' }"
+	>
+		<template #footer>
+			<UButton label="Abbrechen" color="neutral" variant="outline" @click="studentsImportDialog.cancel()" />
+			<UButton
+				label="Importieren und ersetzen"
+				icon="i-lucide-upload"
+				color="error"
+				@click="studentsImportDialog.confirm()"
+			/>
+		</template>
+	</UModal>
 </template>
