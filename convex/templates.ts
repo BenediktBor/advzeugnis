@@ -1,7 +1,7 @@
 import { ConvexError, v } from 'convex/values'
 import { getAuthUserId } from '@convex-dev/auth/server'
 import type { Id } from './_generated/dataModel'
-import { mutation, query, type MutationCtx } from './_generated/server'
+import { internalMutation, mutation, query, type MutationCtx } from './_generated/server'
 import { getActiveMembershipForUser, requireTemplateManagerOrAdmin, requireUser } from './lib/auth'
 import { templateDataValidator } from './schema'
 import {
@@ -359,6 +359,26 @@ export const ensureSummaries = mutation({
 			written += 1
 		}
 		return written
+	},
+})
+
+/** One-off/ops: backfill summaries for every school (`npx convex run templates:backfillAllSummaries`). */
+export const backfillAllSummaries = internalMutation({
+	args: {},
+	handler: async (ctx) => {
+		const rows = await ctx.db.query('templateSets').collect()
+		for (const row of rows) {
+			await upsertTemplateSummary(ctx, {
+				schoolId: row.schoolId,
+				templateId: row.templateId,
+				label: row.label,
+				data: row.data as TemplateSetData,
+				sortOrder: row.sortOrder,
+				updatedBy: row.updatedBy,
+				updatedAt: row.updatedAt,
+			})
+		}
+		return rows.length
 	},
 })
 
