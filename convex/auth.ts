@@ -54,8 +54,12 @@ const passwordProvider = Password<DataModel>({
  * those here in the action (no 1s limit) and re-hash with PBKDF2 before handing
  * over to the regular sign-in flow, which then verifies quickly in the mutation.
  */
-const passwordAuthorize = passwordProvider.authorize
-passwordProvider.authorize = async (params, ctx) => {
+type PasswordAuthorize = NonNullable<typeof passwordProvider.authorize>
+// `Password()` returns a stub `authorize`; Convex Auth merges the real config
+// from the internal `options` field over it, so the wrapper must live there.
+const passwordOptions = (passwordProvider as unknown as { options: { authorize: PasswordAuthorize } }).options
+const passwordAuthorize = passwordOptions.authorize
+passwordOptions.authorize = async (params, ctx) => {
 	if (params.flow === 'signIn' && typeof params.password === 'string') {
 		await migrateLegacyPasswordHash(ctx, normalizeEmail(params.email), params.password)
 	}
@@ -63,7 +67,7 @@ passwordProvider.authorize = async (params, ctx) => {
 }
 
 async function migrateLegacyPasswordHash(
-	ctx: Parameters<typeof passwordAuthorize>[1],
+	ctx: Parameters<PasswordAuthorize>[1],
 	email: string,
 	password: string,
 ) {
